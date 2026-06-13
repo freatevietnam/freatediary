@@ -1,0 +1,17 @@
+[server]
+host = "127.0.0.1"
+port = 7376
+
+[auth]
+session_timeout_minutes = 60
+max_login_attempts = 5
+rate_limit_window_seconds = 300
+
+[crypto]
+argon2_memory_cost = 19456
+argon2_time_cost = 2
+argon2_parallelism = 1
+  
+[storage]
+data_dir = ""
+raw_dir = "raw"

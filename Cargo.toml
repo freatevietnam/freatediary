@@ -1,0 +1,35 @@
+[package]
+name = "freate-diary"
+version = "1.0.0"
+edition = "2021"
+description = "A secure, encrypted diary application with local client-server architecture"
+authors = ["Freate Vietnam"]
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+actix-web = "4"
+actix-cors = "0.7"
+actix-files = "0.6"
+actix-multipart = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.39", features = ["bundled", "serde_json", "chrono"] }
+age = { version = "0.11", features = ["armor"] }
+aes-gcm = "0.10"
+argon2 = "0.5"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1", features = ["full"] }
+directories = "6"
+webbrowser = "1"
+zeroize = { version = "1", features = ["derive"] }
+rand = "0.9"
+base64 = "0.22"
+sha2 = "0.10"
+toml = "0.8"
+log = "0.4"
+env_logger = "0.11"
+thiserror = "2"
+futures-util = "0.3"
+tokio-stream = { version = "0.1", features = ["sync"] }
+mime_guess = "2"
