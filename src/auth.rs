@@ -24,7 +24,6 @@ pub struct AuthManager {
     login_attempts: Mutex<HashMap<String, (i32, i64)>>,
     max_login_attempts: i32,
     rate_limit_window: i64,
-    file_token: Mutex<Option<String>>,
 }
 
 impl AuthManager {
@@ -42,7 +41,6 @@ impl AuthManager {
             login_attempts: Mutex::new(HashMap::new()),
             max_login_attempts,
             rate_limit_window: rate_limit_window_seconds,
-            file_token: Mutex::new(None),
         }
     }
 
@@ -76,18 +74,6 @@ impl AuthManager {
 
     pub fn get_encryption_key(&self) -> Option<Vec<u8>> {
         self.encryption_key.lock().unwrap().clone()
-    }
-
-    pub fn set_file_token(&self, token: String) {
-        *self.file_token.lock().unwrap() = Some(token);
-    }
-
-    pub fn get_file_token(&self) -> Option<String> {
-        self.file_token.lock().unwrap().clone()
-    }
-
-    pub fn clear_file_token(&self) {
-        self.file_token.lock().unwrap().take();
     }
 
     pub fn derive_encryption_key(password: &str, stored_key: &[u8]) -> Vec<u8> {
@@ -163,7 +149,7 @@ impl AuthManager {
         Ok(token)
     }
 
-    fn create_session(&self, token: String) {
+    pub fn create_session(&self, token: String) {
         let now = Utc::now().timestamp();
         let session = Session {
             token: token.clone(),
@@ -171,6 +157,7 @@ impl AuthManager {
             last_activity: now,
         };
         let mut sessions = self.sessions.lock().unwrap();
+        sessions.clear();
         sessions.insert(token, session);
     }
 

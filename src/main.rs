@@ -106,6 +106,7 @@ async fn main() -> std::io::Result<()> {
                     .route("/setup", web::post().to(handlers::auth_handler::setup))
                     .route("/login", web::post().to(handlers::auth_handler::login))
                     .route("/logout", web::post().to(handlers::auth_handler::logout))
+                    .route("/refresh", web::post().to(handlers::auth_handler::refresh))
                     .route("/shutdown", web::post().to(handlers::auth_handler::shutdown))
                     .route("/events", web::get().to(events::sse_handler))
                     .route("/entries", web::get().to(handlers::entries_handler::list_entries))

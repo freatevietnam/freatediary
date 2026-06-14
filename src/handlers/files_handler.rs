@@ -96,25 +96,11 @@ pub async fn upload_file(
 }
 
 pub async fn get_file(
-    req: HttpRequest,
     db: web::Data<Database>,
     auth: web::Data<AuthManager>,
     path: web::Path<String>,
 ) -> AppResult<HttpResponse> {
     let file_id = path.into_inner();
-
-    // Validate file token from query string
-    let stored_token = auth.get_file_token().ok_or_else(|| {
-        AppError::AuthError("No file token available".to_string())
-    })?;
-    let query_token = req.query_string()
-        .split('&')
-        .find_map(|s| s.strip_prefix("token="))
-        .map(|s| s.to_string())
-        .ok_or_else(|| AppError::AuthError("Missing file token".to_string()))?;
-    if query_token != stored_token {
-        return Err(AppError::AuthError("Invalid file token".to_string()));
-    }
 
     let metadata = db.get_file_metadata(&file_id)?.ok_or_else(|| {
         AppError::NotFound("File not found".to_string())

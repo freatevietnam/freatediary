@@ -1,6 +1,5 @@
 const STATE = {
   token: null,
-  fileToken: null,
   initialized: false,
   authenticated: false,
   currentView: 'entries',
@@ -23,15 +22,33 @@ const uploadState = {
   panelOpen: false,
 };
 
+function expireSession() {
+  if (!STATE.token) return;
+  STATE.token = null;
+  STATE.authenticated = false;
+  STATE.flashMessage = 'Session expired - logged in from another window';
+  localStorage.removeItem('freate_auth_token');
+  render();
+}
+
 const API = {
   headers() {
     const h = { 'Content-Type': 'application/json' };
     if (STATE.token) h['Authorization'] = `Bearer ${STATE.token}`;
     return h;
   },
+  async handleResponse(res) {
+    if (res.status === 401 && STATE.token) {
+      expireSession();
+      const err = new Error('Session expired');
+      err.code = 401;
+      throw err;
+    }
+    return res.json();
+  },
   async get(path) {
     const res = await fetch(path, { headers: this.headers() });
-    return res.json();
+    return this.handleResponse(res);
   },
   async post(path, body) {
     const res = await fetch(path, {
@@ -39,7 +56,7 @@ const API = {
       headers: this.headers(),
       body: body ? JSON.stringify(body) : undefined,
     });
-    return res.json();
+    return this.handleResponse(res);
   },
   async put(path, body) {
     const res = await fetch(path, {
@@ -47,14 +64,14 @@ const API = {
       headers: this.headers(),
       body: JSON.stringify(body),
     });
-    return res.json();
+    return this.handleResponse(res);
   },
   async del(path) {
     const res = await fetch(path, {
       method: 'DELETE',
       headers: this.headers(),
     });
-    return res.json();
+    return this.handleResponse(res);
   },
   async upload(path, file) {
     const formData = new FormData();
@@ -64,38 +81,124 @@ const API = {
       headers: { 'Authorization': `Bearer ${STATE.token}` },
       body: formData,
     });
-    return res.json();
+    return this.handleResponse(res);
   }
 };
 
 function fileUrl(id) {
-  return `/files/${id}?token=${STATE.fileToken}`;
+  return `/files/${id}`;
 }
 
 async function init() {
-  const savedToken = localStorage.getItem('freate_auth_token');
-  const savedFileToken = localStorage.getItem('freate_file_token');
-  if (savedToken) STATE.token = savedToken;
-  if (savedFileToken) STATE.fileToken = savedFileToken;
+  try {
+    serverDown = false;
+    connectionErrorCount = 0;
+    const savedToken = localStorage.getItem('freate_auth_token');
 
-  const status = await API.get('/api/status');
-  STATE.initialized = status.initialized;
-  STATE.authenticated = status.authenticated;
+    if (savedToken) {
+      const res = await fetch('/api/refresh', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${savedToken}`,
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        STATE.token = data.token;
+        STATE.authenticated = true;
+        STATE.initialized = data.initialized;
+        localStorage.setItem('freate_auth_token', data.token);
+      } else {
+        STATE.token = null;
+        STATE.authenticated = false;
+        localStorage.removeItem('freate_auth_token');
+      }
+    }
 
-  if (!STATE.authenticated) {
-    STATE.token = null;
-    STATE.fileToken = null;
-    localStorage.removeItem('freate_auth_token');
-    localStorage.removeItem('freate_file_token');
+    if (!STATE.token) {
+      const status = await API.get('/api/status');
+      STATE.initialized = status.initialized;
+      STATE.authenticated = status.authenticated;
+    }
+
+    changeTheme(STATE.theme);
+    render();
+    setupLiveReload();
+  } catch (e) {
+    showServerDownScreen();
   }
+}
 
-  changeTheme(STATE.theme);
+let liveReloadSource = null;
+let serverDown = false;
+let connectionErrorCount = 0;
+let liveReloadInitialConnect = true;
+const MAX_CONNECTION_ERRORS = 3;
+
+function showServerDownScreen() {
+  serverDown = true;
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <div class="shutdown-overlay">
+      <div class="shutdown-card">
+        <div class="shutdown-icon">
+          <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/>
+            <line x1="12" y1="8" x2="12" y2="12"/>
+            <line x1="12" y1="16" x2="12.01" y2="16"/>
+          </svg>
+        </div>
+        <h1 class="text-2xl font-bold mt-4 font-serif">Connection Lost</h1>
+        <p class="text-stone-500 mt-2">Unable to connect to the diary server.</p>
+        <p class="text-sm text-stone-400 mt-1">The server may be down or restarting.</p>
+        <button onclick="retryConnection()" class="btn btn-primary mt-4">Retry Connection</button>
+      </div>
+    </div>
+  `;
+}
+
+function hideServerDownScreen() {
+  serverDown = false;
+  connectionErrorCount = 0;
+  STATE.flashMessage = 'Connection restored';
   render();
-  setupLiveReload();
+}
+
+function retryConnection() {
+  if (liveReloadSource) {
+    liveReloadSource.close();
+    liveReloadSource = null;
+  }
+  connectionErrorCount = 0;
+  init();
+}
+
+async function checkSession() {
+  if (serverDown) return;
+  if (!STATE.token) return;
+  const currentToken = STATE.token;
+  try {
+    const status = await API.get('/api/status');
+    if (STATE.token !== currentToken) return;
+    if (!status.authenticated) expireSession();
+  } catch (e) {
+    if (e.message === 'Session expired') return;
+    if (!serverDown) {
+      connectionErrorCount++;
+      if (connectionErrorCount >= MAX_CONNECTION_ERRORS * 2) showServerDownScreen();
+    }
+  }
 }
 
 function setupLiveReload() {
+  if (liveReloadSource) {
+    liveReloadSource.close();
+    liveReloadSource = null;
+  }
   const evtSource = new EventSource('/api/events');
+  liveReloadSource = evtSource;
+  liveReloadInitialConnect = true;
   const refreshViews = ['entries', 'calendar', 'mood', 'milestones', 'stats', 'files'];
   evtSource.addEventListener('entry_created', () => refreshOnView('entries'));
   evtSource.addEventListener('entry_updated', () => refreshOnView('entries'));
@@ -106,7 +209,22 @@ function setupLiveReload() {
   evtSource.addEventListener('file_uploaded', () => refreshOnView('files'));
   evtSource.addEventListener('file_deleted', () => refreshOnView('files'));
   evtSource.addEventListener('shutdown', () => showShutdownScreen());
-  evtSource.onerror = () => {};
+  evtSource.addEventListener('session_invalidated', checkSession);
+  evtSource.onopen = () => {
+    connectionErrorCount = 0;
+    if (serverDown) hideServerDownScreen();
+    else if (!liveReloadInitialConnect) render();
+    liveReloadInitialConnect = false;
+  };
+  evtSource.onerror = () => {
+    connectionErrorCount++;
+    if (connectionErrorCount >= MAX_CONNECTION_ERRORS && !serverDown) showServerDownScreen();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkSession();
+  });
+  window.addEventListener('focus', checkSession);
+  setInterval(checkSession, 60000);
 }
 
 function refreshOnView(views) {
@@ -161,6 +279,8 @@ function setupScreen() {
 }
 
 function loginScreen() {
+  const flash = STATE.flashMessage;
+  STATE.flashMessage = null;
   return `
     <div class="auth-container">
       <div class="auth-logo">
@@ -168,6 +288,7 @@ function loginScreen() {
       </div>
       <h1 class="text-3xl font-bold">Freate Diary</h1>
       <p class="subtitle">Enter your master password to unlock the diary.</p>
+      ${flash ? `<div class="text-amber-500 text-sm mb-3 text-center font-semibold">${flash}</div>` : ''}
       <form id="login-form">
         <div class="mb-4">
           <label class="block text-sm text-stone-500 mb-1">Master Password</label>
@@ -429,8 +550,7 @@ function renderEntryView(container, entry) {
     ${entry.is_milestone ? `<div class="mb-3 inline-block bg-amber-50 text-amber-600 px-3 py-1 rounded-full text-sm">★ ${escapeHtml(entry.milestone_label || 'Milestone')}</div>` : ''}
     <div id="view-preview" class="preview-pane border-0 p-0"></div>
   `;
-  document.getElementById('view-preview').innerHTML = renderMarkdown(entry.content);
-  applyHighlighting();
+  renderMarkdownTo(document.getElementById('view-preview'), entry.content);
 }
 
 async function renderCalendar(container) {
@@ -771,8 +891,7 @@ function updatePreview(content) {
   STATE.editorContent = content;
   const preview = document.getElementById('preview') || document.getElementById('view-preview');
   if (preview) {
-    preview.innerHTML = renderMarkdown(content);
-    applyHighlighting();
+    renderMarkdownTo(preview, content);
   }
 }
 
@@ -853,8 +972,14 @@ async function renderFileManager(container) {
         Upload
       </button>
     </div>
-    <div class="files-grid">
-      ${files.length === 0 ? '<p class="text-stone-400 text-center py-8 italic col-span-full">No files uploaded yet.</p>' : ''}
+    <div class="files-list">
+      <div class="files-list-header">
+        <span class="fl-name">Name</span>
+        <span class="fl-size">Size</span>
+        <span class="fl-date">Date</span>
+        <span class="fl-actions"></span>
+      </div>
+      ${files.length === 0 ? '<div class="files-list-empty">No files uploaded yet.</div>' : ''}
       ${files.map(f => {
         const isImage = f.mime_type.startsWith('image/');
         const isVideo = f.mime_type.startsWith('video/');
@@ -862,22 +987,61 @@ async function renderFileManager(container) {
         const displayName = nameCount[f.original_name] > 1
           ? `${escapeHtml(f.original_name)} (${formatDate(f.created_at)})`
           : escapeHtml(f.original_name);
+        const fileId = f.id;
+        const isViewable = isImage || isVideo;
         return `
-          <div class="file-card">
-            <div class="file-icon">${isImage ? '🖼' : isVideo ? '🎬' : isAudio ? '🎵' : '📄'}</div>
-            <div class="file-name" title="${escapeHtml(f.original_name)}">${displayName}</div>
-            <div class="file-meta">${formatFileSize(f.size)} · ${formatDate(f.created_at)}</div>
-            <div class="file-actions">
-              <button onclick="copyFileLink('${f.id}')" class="btn btn-xs btn-ghost" title="Copy link">🔗</button>
-              <a href="/files/${f.id}" target="_blank" class="btn btn-xs btn-ghost" title="Download">⬇</a>
-              <button onclick="deleteFile('${f.id}')" class="btn btn-xs btn-danger" title="Delete">✕</button>
-            </div>
+          <div class="files-list-row">
+            <span class="fl-name">
+              <span class="fl-icon">${isImage ? '🖼' : isVideo ? '🎬' : isAudio ? '🎵' : '📄'}</span>
+              ${isViewable ? `<a href="#" onclick="event.preventDefault(); showViewer('${isVideo ? 'video' : 'image'}', '/files/${fileId}')" title="${escapeHtml(f.original_name)}">${displayName}</a>` : `<span title="${escapeHtml(f.original_name)}">${displayName}</span>`}
+            </span>
+            <span class="fl-size">${formatFileSize(f.size)}</span>
+            <span class="fl-date">${formatDate(f.created_at)}</span>
+            <span class="fl-actions">
+              <span class="file-menu-wrap">
+                <button onclick="event.stopPropagation(); toggleFileMenu(this)" class="file-menu-btn" title="Actions">⋯</button>
+                <div class="file-menu hidden">
+                  ${isViewable ? `<button onclick="event.stopPropagation(); closeFileMenu(this); showViewer('${isVideo ? 'video' : 'image'}', '/files/${fileId}')">🖼 View</button>` : ''}
+                  <button onclick="event.stopPropagation(); closeFileMenu(this); copyFileLink('${fileId}')">🔗 Copy Link</button>
+                  <a href="/files/${fileId}" target="_blank" onclick="event.stopPropagation(); closeFileMenu(this)">⬇ Download</a>
+                  <button onclick="event.stopPropagation(); closeFileMenu(this); deleteFile('${fileId}')">✕ Delete</button>
+                </div>
+              </span>
+            </span>
           </div>
         `;
       }).join('')}
     </div>
   `;
 }
+
+function toggleFileMenu(btn) {
+  const menu = btn.nextElementSibling;
+  const isOpen = !menu.classList.contains('hidden');
+  closeAllFileMenus();
+  if (isOpen) return;
+  const rect = btn.getBoundingClientRect();
+  menu.style.left = Math.min(rect.right - 150, window.innerWidth - 160) + 'px';
+  menu.style.top = rect.bottom + 4 + 'px';
+  menu.classList.remove('hidden');
+  btn.classList.add('active');
+}
+
+function closeFileMenu(el) {
+  const menu = el.closest('.file-menu');
+  if (menu) menu.classList.add('hidden');
+  const btn = menu?.previousElementSibling;
+  if (btn) btn.classList.remove('active');
+}
+
+function closeAllFileMenus() {
+  document.querySelectorAll('.file-menu:not(.hidden)').forEach(m => m.classList.add('hidden'));
+  document.querySelectorAll('.file-menu-btn.active').forEach(b => b.classList.remove('active'));
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.file-menu-wrap')) closeAllFileMenus();
+});
 
 async function deleteFile(id) {
   if (!confirm('Delete this file permanently?')) return;
@@ -1094,11 +1258,9 @@ async function handleSetup(e) {
     const result = await API.post('/api/setup', { password });
     if (result.token) {
       STATE.token = result.token;
-      STATE.fileToken = result.file_token;
       STATE.authenticated = true;
       STATE.initialized = true;
       localStorage.setItem('freate_auth_token', result.token);
-      localStorage.setItem('freate_file_token', result.file_token);
       render();
     } else {
       errorDiv.textContent = result.error || 'Setup failed';
@@ -1120,10 +1282,8 @@ async function handleLogin(e) {
     const result = await API.post('/api/login', { password });
     if (result.token) {
       STATE.token = result.token;
-      STATE.fileToken = result.file_token;
       STATE.authenticated = true;
       localStorage.setItem('freate_auth_token', result.token);
-      localStorage.setItem('freate_file_token', result.file_token);
       render();
     } else {
       errorDiv.textContent = result.error || 'Invalid password';
@@ -1138,10 +1298,8 @@ async function handleLogin(e) {
 async function handleLogout() {
   await API.post('/api/logout');
   STATE.token = null;
-  STATE.fileToken = null;
   STATE.authenticated = false;
   localStorage.removeItem('freate_auth_token');
-  localStorage.removeItem('freate_file_token');
   render();
 }
 
@@ -1167,20 +1325,55 @@ function showShutdownScreen() {
         <h1 class="text-2xl font-bold mt-4 font-serif">Server Shut Down</h1>
         <p class="text-stone-500 mt-2">The diary server has been safely shut down.</p>
         <p class="text-sm text-stone-400 mt-1">You may close this browser tab.</p>
-        <button onclick="restartServer()" class="btn btn-primary mt-6">Start Server Again</button>
       </div>
     </div>
   `;
 }
 
-function restartServer() {
-  window.location.href = window.location.origin;
+/* ====== FONT LOADING ====== */
+const loadedFonts = {};
+
+function loadFontFromUrl(fontName, fontUrl) {
+  if (loadedFonts[fontName]) return;
+
+  if (fontUrl.includes('fonts.googleapis.com/css')) {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = fontUrl;
+    document.head.appendChild(link);
+    loadedFonts[fontName] = true;
+    return;
+  }
+
+  let format = 'woff2';
+  if (fontUrl.endsWith('.woff')) format = 'woff';
+  else if (fontUrl.endsWith('.ttf')) format = 'truetype';
+  else if (fontUrl.endsWith('.otf')) format = 'opentype';
+
+  const style = document.createElement('style');
+  style.textContent = `@font-face {
+    font-family: "${fontName}";
+    src: url("${fontUrl}") format("${format}");
+    font-display: swap;
+  }`;
+  document.head.appendChild(style);
+  loadedFonts[fontName] = true;
+}
+
+function detectAndLoadFonts(text) {
+  const regex = /%%font:([^:]+):([^%]+)%%/g;
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    loadFontFromUrl(match[1].trim(), match[2].trim());
+  }
+  return text.replace(regex, '');
 }
 
 function renderMarkdown(text) {
   if (!text) return '';
   try {
-    const html = marked.parse(text, { breaks: true, gfm: true });
+    const noFonts = detectAndLoadFonts(text);
+    const html = marked.parse(noFonts, { breaks: true, gfm: true });
     if (window.MathJax && window.MathJax.typesetPromise) {
       const temp = document.createElement('div');
       temp.innerHTML = html;
@@ -1190,6 +1383,50 @@ function renderMarkdown(text) {
   } catch (e) {
     return `<pre>${escapeHtml(text)}</pre>`;
   }
+}
+
+function renderMarkdownTo(container, text) {
+  if (!text) { container.innerHTML = ''; return; }
+  try {
+    const noFonts = detectAndLoadFonts(text);
+    const html = buildSizedHtml(noFonts);
+    container.innerHTML = html;
+    container.style.removeProperty('font-size');
+    applyHighlighting();
+    attachViewerHandlers(container);
+  } catch (e) {
+    container.innerHTML = `<pre>${escapeHtml(text)}</pre>`;
+  }
+}
+
+function buildSizedHtml(text) {
+  const parts = text.split(/(%%(?:size|align):[^%]+%%)/g);
+  if (parts.length === 1) return marked.parse(text, { breaks: true, gfm: true });
+
+  let html = '';
+  let currentSize = '';
+  let currentAlign = '';
+  for (const part of parts) {
+    const match = part.match(/^%%(size|align):([^%]+)%%$/);
+    if (match) {
+      if (match[1] === 'size') {
+        currentSize = match[2].trim();
+      } else if (match[1] === 'align') {
+        currentAlign = match[2].trim();
+      }
+    } else if (part.trim()) {
+      const segmentHtml = marked.parse(part, { breaks: true, gfm: true });
+      const styles = [];
+      if (currentSize) styles.push(`font-size:${currentSize}`);
+      if (currentAlign) styles.push(`text-align:${currentAlign}`);
+      if (styles.length) {
+        html += `<div style="${styles.join('; ')}">${segmentHtml}</div>`;
+      } else {
+        html += segmentHtml;
+      }
+    }
+  }
+  return html;
 }
 
 function applyHighlighting() {
@@ -1229,6 +1466,104 @@ function stripHtml(html) {
 function escapeHtml(str) {
   if (!str) return '';
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/* ====== FILE VIEWER (image/video) ====== */
+let currentViewerInstance = null;
+
+function showViewer(type, src) {
+  closeViewer();
+
+  if (type !== 'video') {
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = '';
+    img.style.display = 'none';
+    document.body.appendChild(img);
+
+    const viewer = new Viewer(img, {
+      inline: false,
+      title: false,
+      navbar: false,
+      button: true,
+      toolbar: {
+        zoomIn: 1,
+        zoomOut: 1,
+        oneToOne: 1,
+        reset: 1,
+        rotateLeft: 1,
+        rotateRight: 1,
+      },
+      hidden() {
+        currentViewerInstance = null;
+        if (img.parentNode) img.parentNode.removeChild(img);
+      }
+    });
+    currentViewerInstance = viewer;
+    viewer.show();
+    return;
+  }
+
+  const overlay = document.createElement('div');
+  overlay.className = 'viewer-overlay';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'viewer-close';
+  closeBtn.textContent = '✕';
+  closeBtn.onclick = closeViewer;
+  overlay.appendChild(closeBtn);
+
+  const content = document.createElement('div');
+  content.className = 'viewer-content';
+
+  const video = document.createElement('video');
+  video.src = src;
+  video.controls = true;
+  video.autoplay = true;
+  content.appendChild(video);
+
+  overlay.appendChild(content);
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) closeViewer();
+  });
+
+  document.addEventListener('keydown', onViewerKeydown);
+  document.body.appendChild(overlay);
+}
+
+function closeViewer() {
+  if (currentViewerInstance) {
+    const viewer = currentViewerInstance;
+    currentViewerInstance = null;
+    viewer.hide();
+    return;
+  }
+  const overlay = document.querySelector('.viewer-overlay');
+  if (overlay) {
+    const video = overlay.querySelector('video');
+    if (video) video.pause();
+    overlay.remove();
+  }
+  document.removeEventListener('keydown', onViewerKeydown);
+}
+
+function onViewerKeydown(e) {
+  if (e.key === 'Escape') closeViewer();
+}
+
+function attachViewerHandlers(container) {
+  container.querySelectorAll('.preview-pane img, .preview-pane video').forEach(el => {
+    if (el.closest('.viewer-overlay')) return;
+    el.addEventListener('click', () => {
+      const src = el.src || el.querySelector('source')?.src || '';
+      if (el.tagName === 'VIDEO') {
+        showViewer('video', el.querySelector('source')?.src || el.src);
+      } else {
+        showViewer('image', src);
+      }
+    });
+  });
 }
 
 document.addEventListener('DOMContentLoaded', init);

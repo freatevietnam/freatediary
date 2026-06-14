@@ -62,6 +62,7 @@ where
             "/api/setup",
             "/api/login",
             "/api/logout",
+            "/api/refresh",
             "/api/events",
         ];
 

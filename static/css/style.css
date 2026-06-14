@@ -566,28 +566,65 @@ input[type="checkbox"]:checked::after {
 @keyframes toastIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ========== FILE MANAGER ========== */
-.files-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 16px;
+.files-list {
+  border: 1px solid #e7e5e4; border-radius: 12px; overflow: hidden;
 }
-.file-card {
-  background: #fff; border-radius: 14px; padding: 18px;
-  border: 1.5px dashed #e7e5e4;
-  display: flex; flex-direction: column; align-items: center;
-  text-align: center; transition: box-shadow 0.2s, border-color 0.2s;
+.dark .files-list { border-color: #3a3a4e; }
+.files-list-header {
+  display: grid; grid-template-columns: 1fr 100px 160px 40px;
+  gap: 8px; padding: 10px 16px;
+  font-size: 11px; font-weight: 600; color: #a8a29e; text-transform: uppercase;
+  letter-spacing: 0.05em; background: #fafaf9; border-bottom: 1px solid #e7e5e4;
 }
-.file-card:hover { box-shadow: 0 4px 14px rgba(0,0,0,0.06); border-color: #d97706; }
-.dark .file-card { background: #1f1f2e; border-color: #3a3a4e; }
-.dark .file-card:hover { border-color: #f59e0b; }
-.file-icon { font-size: 32px; margin-bottom: 10px; }
-.file-name {
-  font-size: 13px; font-weight: 500; color: #292524;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  max-width: 100%; margin-bottom: 4px;
+.dark .files-list-header { background: #1a1a2e; border-color: #3a3a4e; color: #787888; }
+.files-list-row {
+  display: grid; grid-template-columns: 1fr 100px 160px 40px;
+  gap: 8px; padding: 0 16px; align-items: center;
+  border-bottom: 1px solid #f0efed; min-height: 42px;
+  font-size: 13px; transition: background 0.1s;
 }
-.dark .file-name { color: #e4e4ed; }
-.file-meta { font-size: 11px; color: #a8a29e; margin-bottom: 10px; }
-.file-actions { display: flex; gap: 6px; }
+.dark .files-list-row { border-color: #2a2a3e; }
+.files-list-row:last-child { border-bottom: none; }
+.files-list-row:hover { background: #fafaf9; }
+.dark .files-list-row:hover { background: #1a1a2e; }
+.files-list-empty { padding: 32px 16px; text-align: center; color: #a8a29e; font-style: italic; font-size: 13px; }
+.fl-name { display: flex; align-items: center; gap: 8px; overflow: hidden; }
+.fl-name a { color: #292524; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-name a:hover { color: #d97706; }
+.dark .fl-name a { color: #e4e4ed; }
+.dark .fl-name a:hover { color: #f59e0b; }
+.fl-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-icon { flex-shrink: 0; font-size: 16px; line-height: 1; }
+.fl-size { font-size: 12px; color: #a8a29e; }
+.fl-date { font-size: 12px; color: #a8a29e; }
+.fl-actions { justify-self: end; }
+.file-menu-wrap { position: relative; display: inline-block; }
+.file-menu-btn {
+  background: none; border: none; cursor: pointer; font-size: 18px; line-height: 1;
+  padding: 4px 8px; border-radius: 6px; color: #a8a29e; letter-spacing: 2px;
+  transition: background 0.15s; visibility: hidden;
+}
+.files-list-row:hover .file-menu-btn { visibility: visible; }
+.file-menu-btn:hover { background: #f0efed; }
+.dark .file-menu-btn:hover { background: #2a2a3e; }
+.file-menu {
+  position: fixed; z-index: 9999;
+  background: #fff; border: 1px solid #e7e5e4; border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.12); min-width: 150px;
+  padding: 4px;
+}
+.dark .file-menu { background: #1f1f2e; border-color: #3a3a4e; }
+.file-menu button, .file-menu a {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; padding: 8px 12px; border: none; border-radius: 6px;
+  background: none; color: #292524; font-size: 13px; cursor: pointer;
+  text-decoration: none; text-align: left; white-space: nowrap;
+}
+.dark .file-menu button, .dark .file-menu a { color: #e4e4ed; }
+.file-menu button:hover, .file-menu a:hover { background: #f5f5f4; }
+.dark .file-menu button:hover, .dark .file-menu a:hover { background: #2a2a3e; }
+.hidden { display: none; }
+
 
 /* ========== UPLOAD PANEL ========== */
 .upload-panel {
@@ -646,6 +683,35 @@ input[type="checkbox"]:checked::after {
 .upload-item.uploading .upload-item-icon { animation: spin 0.8s linear infinite; }
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 .upload-copy-btn { font-size: 12px; padding: 2px 8px; }
+
+/* ========== VIEWER OVERLAY ========== */
+.viewer-overlay {
+  position: fixed; inset: 0; z-index: 300;
+  background: rgba(0,0,0,0.85);
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  animation: viewerIn 0.2s ease;
+}
+@keyframes viewerIn { from { opacity: 0; } to { opacity: 1; } }
+.viewer-overlay .viewer-close {
+  position: absolute; top: 16px; right: 20px;
+  background: none; border: none; color: #fff;
+  font-size: 28px; cursor: pointer; z-index: 1; opacity: 0.7;
+  line-height: 1;
+}
+.viewer-overlay .viewer-close:hover { opacity: 1; }
+.viewer-content {
+  max-width: 90vw; max-height: 90vh;
+  display: flex; align-items: center; justify-content: center;
+  cursor: default;
+}
+.viewer-content video {
+  max-width: 90vw; max-height: 90vh;
+  border-radius: 8px;
+  box-shadow: 0 8px 40px rgba(0,0,0,0.4);
+}
+.preview-pane img { cursor: pointer; }
+.preview-pane video { cursor: pointer; }
 
 /* ========== COPY TOAST ========== */
 .copy-toast {

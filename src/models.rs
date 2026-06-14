@@ -96,7 +96,6 @@ pub struct SetupRequest {
 pub struct AuthResponse {
     pub token: String,
     pub initialized: bool,
-    pub file_token: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

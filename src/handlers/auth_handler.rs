@@ -1,7 +1,8 @@
 use crate::auth::AuthManager;
 use crate::crypto;
 use crate::db::Database;
-use crate::errors::AppResult;
+use crate::errors::{AppError, AppResult};
+use crate::events::{self, EventBus};
 use crate::models::*;
 use crate::vault;
 use actix_web::{web, HttpRequest, HttpResponse};
@@ -46,9 +47,6 @@ pub async fn setup(
 
     let (token, master_key) = auth.setup(&password)?;
 
-    let file_token = crypto::generate_session_token();
-    auth.set_file_token(file_token.clone());
-
     let encryption_key = auth.get_encryption_key().unwrap_or_default();
     let encrypted_master_key = crypto::encrypt_string(
         &general_purpose::STANDARD.encode(&master_key),
@@ -65,13 +63,13 @@ pub async fn setup(
     Ok(HttpResponse::Ok().json(AuthResponse {
         token,
         initialized: true,
-        file_token,
     }))
 }
 
 pub async fn login(
     auth: web::Data<AuthManager>,
     db: web::Data<Database>,
+    events: web::Data<EventBus>,
     body: web::Json<LoginRequest>,
 ) -> AppResult<HttpResponse> {
     if !auth.is_initialized() {
@@ -81,6 +79,7 @@ pub async fn login(
     }
 
     let token = auth.login(&body.password)?;
+    events::notify(&events, "session_invalidated");
 
     let password_hash = db.get_password_hash()?.unwrap_or_default();
 
@@ -89,15 +88,41 @@ pub async fn login(
 
     auth.set_encryption_key(encryption_key.clone());
 
-    let file_token = crypto::generate_session_token();
-    auth.set_file_token(file_token.clone());
-
     vault::mount(&encryption_key)?;
 
     Ok(HttpResponse::Ok().json(AuthResponse {
         token,
         initialized: true,
-        file_token,
+    }))
+}
+
+pub async fn refresh(
+    req: HttpRequest,
+    auth: web::Data<AuthManager>,
+    events: web::Data<EventBus>,
+) -> AppResult<HttpResponse> {
+    let token = req
+        .headers()
+        .get("Authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|s| s.to_string());
+
+    let old_token = token.ok_or_else(|| AppError::AuthError("No token provided".to_string()))?;
+
+    if !auth.validate_session(&old_token) {
+        return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
+            "error": "Invalid session"
+        })));
+    }
+
+    let new_token = crypto::generate_session_token();
+    auth.create_session(new_token.clone());
+    events::notify(&events, "session_invalidated");
+
+    Ok(HttpResponse::Ok().json(AuthResponse {
+        token: new_token,
+        initialized: true,
     }))
 }
 
@@ -116,8 +141,6 @@ pub async fn logout(
         auth.invalidate_session(&t);
     }
 
-    auth.clear_file_token();
-
     if let Some(key) = auth.get_encryption_key() {
         let _ = vault::unmount(&key);
     }
@@ -129,7 +152,6 @@ pub async fn shutdown(
     auth: web::Data<AuthManager>,
 ) -> AppResult<HttpResponse> {
     auth.invalidate_all_sessions();
-    auth.clear_file_token();
 
     let enc_key = auth.get_encryption_key();
     tokio::spawn(async move {
